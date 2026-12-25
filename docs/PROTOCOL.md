@@ -58,6 +58,12 @@ Graphics mux: `0` hybrid, `1` discrete. Write `[mode,0,0,0]`, applies after rest
 | Balanced | 0x30 | off | on | 55 W |
 | Performance | 0x31 | on | on | 65 W |
 
+## Fan commands expire after 120 s
+
+The firmware returns to its fallback state 120 s after the last fan command. This includes max fan
+(`0x27`), so it has to be sent again, not only once. Linux `hp-wmi` resends every 90 s on this
+board, with a `0x10` read first to keep the user-defined state. omenless does both every 60 s.
+
 ## Fans need software
 
 Tested on hardware: there is no BIOS auto curve. Fans hold the last `0x2E` level (3000 rpm stayed
