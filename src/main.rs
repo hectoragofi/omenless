@@ -19,7 +19,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::RegisterPowerSettingNotification;
 use windows::Win32::System::SystemInformation::GetTickCount;
 use windows::Win32::System::SystemServices::GUID_ACDC_POWER_SOURCE;
-use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::System::Threading::{CreateMutexW, GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS};
 use windows::Win32::System::Wmi::*;
 use windows::Win32::UI::Controls::Dialogs::*;
 use windows::Win32::UI::HiDpi::*;
@@ -101,6 +101,8 @@ fn main() {
         if GetLastError() == ERROR_ALREADY_EXISTS {
             return;
         }
+        // The fan loop matters most when the CPU is full, and logon tasks can start below normal.
+        let _ = SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let _ = CoInitializeSecurity(None, -1, None, None, RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IMPERSONATE, None, EOAC_NONE, None);
@@ -216,9 +218,8 @@ fn apply_all(app: &mut App) {
 }
 
 fn set_fans(app: &mut App, fans: FanMode) {
-    if fans != app.cfg.fans {
-        report("Fans", app.hw.set_max_fan(fans == FanMode::Max));
-    }
+    // Also when it is already selected: picking it again should always resend it.
+    report("Fans", app.hw.set_max_fan(fans == FanMode::Max));
     app.cfg.fans = fans;
     app.cfg.save();
     app.fan.force();

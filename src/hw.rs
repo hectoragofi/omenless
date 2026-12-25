@@ -117,6 +117,13 @@ impl Hw {
         Ok(d.iter().take(self.fans).map(|&b| b as u32 * 100).collect())
     }
 
+    /// Reading the fan count also tells the firmware that software is in charge. Without it the
+    /// laptop returns to its fallback thermal state after 120 s (Linux hp-wmi does the same).
+    pub fn hold_user_state(&self) -> Result<()> {
+        self.bios.get(OMEN, 0x10, &[0; 4], 4).map(|_| ())
+    }
+
+    /// Lasts 120 s unless sent again; the fan loop does that.
     pub fn set_max_fan(&self, on: bool) -> Result<()> {
         self.bios.set(OMEN, 0x27, &[on as u8])
     }

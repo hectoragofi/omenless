@@ -11,6 +11,8 @@ pub const MAX_LEVEL: u8 = 58;
 pub const SAFE_LEVEL: u8 = 30;
 const CPU_PANIC: f32 = 92.0;
 const GPU_PANIC: f32 = 87.0;
+/// The firmware falls back to its own fan state 120 s after the last command, Max included.
+/// Resend every 60 s so one missed tick or failed call still fits.
 const KEEPALIVE_TICKS: u32 = 30;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -97,6 +99,8 @@ pub struct FanLoop {
     pub cpu: Option<f32>,
     pub gpu: Option<f32>,
     pub level: Option<u8>,
+    /// Max fan was sent and not reset by `force` since.
+    max_sent: bool,
     since_send: u32,
     /// BIOS table: CPU fan level -> matching GPU fan level.
     pairs: Vec<(u8, u8)>,
@@ -111,12 +115,13 @@ fn smooth(prev: Option<f32>, now: Option<f32>) -> Option<f32> {
 
 impl FanLoop {
     pub fn new(hw: &Hw) -> Self {
-        Self { sensors: Sensors::new(), cpu: None, gpu: None, level: None, since_send: 0, pairs: hw.fan_pairs().unwrap_or_default() }
+        Self { sensors: Sensors::new(), cpu: None, gpu: None, level: None, max_sent: false, since_send: 0, pairs: hw.fan_pairs().unwrap_or_default() }
     }
 
-    /// Resend on the next tick (after resume, or when leaving Max).
+    /// Resend on the next tick (after resume, or a mode or fan change).
     pub fn force(&mut self) {
         self.level = None;
+        self.max_sent = false;
     }
 
     pub fn gpu_level(&self, cpu: u8) -> u8 {
@@ -130,7 +135,17 @@ impl FanLoop {
         let r = self.sensors.read();
         self.cpu = smooth(self.cpu, r.cpu);
         self.gpu = smooth(self.gpu, r.gpu);
+        self.since_send += 1;
+        let keepalive = self.since_send >= KEEPALIVE_TICKS;
         if fans == FanMode::Max {
+            if !self.max_sent || keepalive {
+                let _ = hw.hold_user_state();
+                // On failure nothing is reset, so the next tick tries again.
+                if hw.set_max_fan(true).is_ok() {
+                    self.max_sent = true;
+                    self.since_send = 0;
+                }
+            }
             return;
         }
         let target = match (self.cpu, self.gpu) {
@@ -156,13 +171,12 @@ impl FanLoop {
             }
             _ => target,
         };
-        if Some(next) != self.level || self.since_send >= KEEPALIVE_TICKS {
+        if Some(next) != self.level || keepalive {
+            let _ = hw.hold_user_state();
             if hw.set_fan_levels(next, self.gpu_level(next)).is_ok() {
                 self.level = Some(next);
+                self.since_send = 0;
             }
-            self.since_send = 0;
-        } else {
-            self.since_send += 1;
         }
     }
 }
